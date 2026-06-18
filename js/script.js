@@ -7,10 +7,11 @@ let startTime;
 /**
  * Start the session timer
  */
-function startTimer(startTimestamp) {
-    startTime = startTimestamp;
+function startTimer(startDateTime) {
+    startTime = new Date(startDateTime).getTime();
+    
     timerInterval = setInterval(updateTimer, 1000);
-    updateTimer();
+    updateTimer(); // Initial call
 }
 
 /**
@@ -144,9 +145,84 @@ function hideLoading() {
 }
 
 /**
+ * Theme Toggle Functionality
+ */
+function toggleTheme() {
+    const currentTheme = localStorage.getItem('theme') || 'cyberpunk';
+    const newTheme = currentTheme === 'cyberpunk' ? 'dark' : 'cyberpunk';
+    
+    // Update stylesheet
+    const stylesheet = document.getElementById('theme-stylesheet');
+    if (stylesheet) {
+        if (newTheme === 'dark') {
+            stylesheet.href = stylesheet.href.replace('cyberpunk-theme.css', 'dark-theme.css');
+        } else {
+            stylesheet.href = stylesheet.href.replace('dark-theme.css', 'cyberpunk-theme.css');
+        }
+    }
+    
+    // Update icon
+    const themeIcon = document.getElementById('theme-icon');
+    if (themeIcon) {
+        themeIcon.textContent = newTheme === 'cyberpunk' ? '🌙' : '⚡';
+    }
+    
+    // Save preference
+    localStorage.setItem('theme', newTheme);
+    
+    // Show notification
+    showThemeNotification(newTheme);
+}
+
+function showThemeNotification(theme) {
+    const themeName = theme === 'cyberpunk' ? 'Cyberpunk Neon' : 'Dark Matte';
+    const notification = document.createElement('div');
+    notification.textContent = `🎨 Theme changed to ${themeName}`;
+    notification.style.cssText = `
+        position: fixed;
+        top: 80px;
+        right: 20px;
+        background: rgba(0, 255, 255, 0.9);
+        color: #000;
+        padding: 15px 25px;
+        border-radius: 10px;
+        font-weight: bold;
+        z-index: 10000;
+        animation: slideIn 0.3s ease;
+    `;
+    document.body.appendChild(notification);
+    
+    setTimeout(() => {
+        notification.style.animation = 'slideOut 0.3s ease';
+        setTimeout(() => notification.remove(), 300);
+    }, 2000);
+}
+
+/**
+ * Load saved theme on page load
+ */
+function loadSavedTheme() {
+    const savedTheme = localStorage.getItem('theme') || 'cyberpunk';
+    const stylesheet = document.getElementById('theme-stylesheet');
+    
+    if (stylesheet && savedTheme === 'dark') {
+        stylesheet.href = stylesheet.href.replace('cyberpunk-theme.css', 'dark-theme.css');
+    }
+    
+    // Set correct icon on load
+    const themeIcon = document.getElementById('theme-icon');
+    if (themeIcon) {
+        themeIcon.textContent = savedTheme === 'cyberpunk' ? '🌙' : '⚡';
+    }
+}
+
+/**
  * Initialize tooltips and interactive elements
  */
 document.addEventListener('DOMContentLoaded', function() {
+    // Load saved theme
+    loadSavedTheme();
+    
     // Close modals when clicking outside
     window.onclick = function(event) {
         if (event.target.classList.contains('modal')) {

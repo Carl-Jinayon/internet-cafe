@@ -17,7 +17,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
             $session_id = intval($_POST['session_id']);
             
             // Get session details
-            $stmt = $conn->prepare("SELECT * FROM sessions WHERE session_id = ? AND status = 'active'");
+            $stmt = $conn->prepare("SELECT * FROM sessions WHERE session_id = ? AND (status = 'active' OR status = 'paused')");
             $stmt->bind_param("i", $session_id);
             $stmt->execute();
             $result = $stmt->get_result();
@@ -36,23 +36,51 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                 
                 $amount_due = calculate_session_cost($duration_minutes, $station['hourly_rate']);
                 
-                // Update session
-                $end_datetime = date('Y-m-d H:i:s');
-                $stmt = $conn->prepare("UPDATE sessions SET end_time = ?, duration_minutes = ?, amount_due = ?, amount_paid = ?, status = 'completed' WHERE session_id = ?");
-                $stmt->bind_param("siddi", $end_datetime, $duration_minutes, $amount_due, $amount_due, $session_id);
+                // Get user's current balance
+                $stmt = $conn->prepare("SELECT balance FROM users WHERE user_id = ?");
+                $stmt->bind_param("i", $session['user_id']);
+                $stmt->execute();
+                $user_data = $stmt->get_result()->fetch_assoc();
+                $user_balance = $user_data['balance'];
                 
-                if ($stmt->execute()) {
-                    // Update station status
-                    update_station_status($session['station_id'], 'available', $conn);
-                    
-                    // Record payment
-                    $stmt = $conn->prepare("INSERT INTO payments (user_id, session_id, amount, payment_type, notes) VALUES (?, ?, ?, 'session_payment', 'Session ended by admin')");
-                    $stmt->bind_param("iid", $session['user_id'], $session_id, $amount_due);
-                    $stmt->execute();
-                    
-                    $message = "Session ended successfully!";
+                // Check if user has sufficient balance
+                if ($user_balance < $amount_due) {
+                    $error = "Cannot end session! User has insufficient balance. Balance: " . format_currency($user_balance) . ", Required: " . format_currency($amount_due);
                 } else {
-                    $error = "Failed to end session!";
+                    // Start transaction
+                    $conn->begin_transaction();
+                    
+                    try {
+                        // Update session
+                        $end_datetime = date('Y-m-d H:i:s');
+                        $stmt = $conn->prepare("UPDATE sessions SET end_time = ?, duration_minutes = ?, amount_due = ?, amount_paid = ?, status = 'completed' WHERE session_id = ?");
+                        $stmt->bind_param("siddi", $end_datetime, $duration_minutes, $amount_due, $amount_due, $session_id);
+                        $stmt->execute();
+                        
+                        // Update station status to available
+                        $stmt = $conn->prepare("UPDATE stations SET status = 'available' WHERE station_id = ?");
+                        $stmt->bind_param("i", $session['station_id']);
+                        $stmt->execute();
+                        
+                        // IMPORTANT: Deduct from user balance
+                        $stmt = $conn->prepare("UPDATE users SET balance = balance - ? WHERE user_id = ?");
+                        $stmt->bind_param("di", $amount_due, $session['user_id']);
+                        $stmt->execute();
+                        
+                        // IMPORTANT: Record payment
+                        $stmt = $conn->prepare("INSERT INTO payments (user_id, session_id, amount, payment_type, notes) VALUES (?, ?, ?, 'session_payment', 'Session ended by admin')");
+                        $stmt->bind_param("iid", $session['user_id'], $session_id, $amount_due);
+                        $stmt->execute();
+                        
+                        // Commit transaction
+                        $conn->commit();
+                        
+                        $message = "Session ended successfully! Amount " . format_currency($amount_due) . " deducted from user balance.";
+                    } catch (Exception $e) {
+                        // Rollback on error
+                        $conn->rollback();
+                        $error = "Failed to end session: " . $e->getMessage();
+                    }
                 }
             } else {
                 $error = "Session not found or already ended!";
@@ -76,7 +104,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                 $stmt->bind_param("i", $session_id);
                 
                 if ($stmt->execute()) {
-                    // Update station if session was active
+                    // Update station if session was active or paused
                     if ($session['status'] === 'active' || $session['status'] === 'paused') {
                         update_station_status($session['station_id'], 'available', $conn);
                     }
@@ -130,7 +158,7 @@ if (!empty($search)) {
 }
 
 $sessions = $conn->query("
-    SELECT s.*, u.full_name, u.username, st.station_name, st.station_number, st.hourly_rate
+    SELECT s.*, u.full_name, u.username, u.balance as user_balance, st.station_name, st.station_number, st.hourly_rate
     FROM sessions s
     JOIN users u ON s.user_id = u.user_id
     JOIN stations st ON s.station_id = st.station_id
@@ -145,7 +173,7 @@ $sessions = $conn->query("
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Manage Sessions - Internet Cafe</title>
-    <link rel="stylesheet" href="../css/style.css">
+    <link rel="stylesheet" href="../css/cyberpunk-theme.css" id="theme-stylesheet">
 </head>
 <body>
     <nav class="navbar">
@@ -157,12 +185,13 @@ $sessions = $conn->query("
                 <a href="manage_stations.php">Stations</a>
                 <a href="manage_sessions.php" class="active">Sessions</a>
                 <a href="../logout.php">Logout</a>
+                <button onclick="toggleTheme()" class="theme-toggle-btn" id="theme-btn" title="Switch Theme"><span id="theme-icon">🌙</span></button>
             </div>
         </div>
     </nav>
 
     <div class="container">
-        <h1>Manage Sessions (CRUD)</h1>
+        <h1>Manage Sessions</h1>
         
         <?php if ($message): ?>
             <div class="success-message"><?php echo $message; ?></div>
@@ -194,6 +223,7 @@ $sessions = $conn->query("
                         <tr>
                             <th>ID</th>
                             <th>Customer</th>
+                            <th>Balance</th>
                             <th>Station</th>
                             <th>Start Time</th>
                             <th>End Time</th>
@@ -210,6 +240,7 @@ $sessions = $conn->query("
                                 <tr>
                                     <td>#<?php echo $session['session_id']; ?></td>
                                     <td><?php echo htmlspecialchars($session['full_name']); ?></td>
+                                    <td><?php echo format_currency($session['user_balance']); ?></td>
                                     <td>PC <?php echo $session['station_number']; ?> - <?php echo htmlspecialchars($session['station_name']); ?></td>
                                     <td><?php echo date('M d, Y H:i', strtotime($session['start_time'])); ?></td>
                                     <td><?php echo $session['end_time'] ? date('M d, Y H:i', strtotime($session['end_time'])) : '-'; ?></td>
@@ -219,10 +250,21 @@ $sessions = $conn->query("
                                     <td><span class="badge badge-<?php echo $session['status']; ?>"><?php echo ucfirst($session['status']); ?></span></td>
                                     <td>
                                         <?php if ($session['status'] === 'active'): ?>
+                                            <?php
+                                            // Calculate current cost
+                                            $elapsed = time() - strtotime($session['start_time']);
+                                            $current_minutes = round($elapsed / 60);
+                                            $estimated_cost = calculate_session_cost($current_minutes, $session['hourly_rate']);
+                                            $has_balance = $session['user_balance'] >= $estimated_cost;
+                                            ?>
                                             <form method="POST" style="display: inline;">
                                                 <input type="hidden" name="action" value="end_session">
                                                 <input type="hidden" name="session_id" value="<?php echo $session['session_id']; ?>">
-                                                <button type="submit" class="btn btn-success" style="padding: 6px 12px; font-size: 0.9em;" onclick="return confirm('End this session?')">End</button>
+                                                <button type="submit" class="btn btn-success" style="padding: 6px 12px; font-size: 0.9em;" 
+                                                    <?php echo !$has_balance ? 'disabled title="Insufficient balance"' : ''; ?>
+                                                    onclick="return confirm('End this session?\n\nEstimated cost: <?php echo format_currency($estimated_cost); ?>\nUser balance: <?php echo format_currency($session['user_balance']); ?>')">
+                                                    End
+                                                </button>
                                             </form>
                                             <form method="POST" style="display: inline;">
                                                 <input type="hidden" name="action" value="pause_session">
@@ -232,6 +274,13 @@ $sessions = $conn->query("
                                         <?php endif; ?>
                                         
                                         <?php if ($session['status'] === 'paused'): ?>
+                                            <?php
+                                            // Calculate current cost for paused session
+                                            $elapsed = time() - strtotime($session['start_time']);
+                                            $current_minutes = round($elapsed / 60);
+                                            $estimated_cost = calculate_session_cost($current_minutes, $session['hourly_rate']);
+                                            $has_balance = $session['user_balance'] >= $estimated_cost;
+                                            ?>
                                             <form method="POST" style="display: inline;">
                                                 <input type="hidden" name="action" value="resume_session">
                                                 <input type="hidden" name="session_id" value="<?php echo $session['session_id']; ?>">
@@ -240,7 +289,11 @@ $sessions = $conn->query("
                                             <form method="POST" style="display: inline;">
                                                 <input type="hidden" name="action" value="end_session">
                                                 <input type="hidden" name="session_id" value="<?php echo $session['session_id']; ?>">
-                                                <button type="submit" class="btn btn-danger" style="padding: 6px 12px; font-size: 0.9em;" onclick="return confirm('End this paused session?')">End</button>
+                                                <button type="submit" class="btn btn-danger" style="padding: 6px 12px; font-size: 0.9em;" 
+                                                    <?php echo !$has_balance ? 'disabled title="Insufficient balance"' : ''; ?>
+                                                    onclick="return confirm('End this paused session?\n\nEstimated cost: <?php echo format_currency($estimated_cost); ?>\nUser balance: <?php echo format_currency($session['user_balance']); ?>')">
+                                                    End
+                                                </button>
                                             </form>
                                         <?php endif; ?>
                                         
@@ -248,7 +301,7 @@ $sessions = $conn->query("
                                             <form method="POST" style="display: inline;">
                                                 <input type="hidden" name="action" value="cancel_session">
                                                 <input type="hidden" name="session_id" value="<?php echo $session['session_id']; ?>">
-                                                <button type="submit" class="btn btn-danger" style="padding: 6px 12px; font-size: 0.9em;" onclick="return confirm('Cancel this session?')">Cancel</button>
+                                                <button type="submit" class="btn btn-danger" style="padding: 6px 12px; font-size: 0.9em;" onclick="return confirm('Cancel this session? No payment will be charged.')">Cancel</button>
                                             </form>
                                         <?php endif; ?>
                                         
@@ -260,7 +313,7 @@ $sessions = $conn->query("
                             <?php endwhile; ?>
                         <?php else: ?>
                             <tr>
-                                <td colspan="10" style="text-align: center; padding: 40px; color: #999;">No sessions found</td>
+                                <td colspan="11" style="text-align: center; padding: 40px; color: #999;">No sessions found</td>
                             </tr>
                         <?php endif; ?>
                     </tbody>

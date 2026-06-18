@@ -94,7 +94,7 @@ $stations = $conn->query("
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Manage Stations - Internet Cafe</title>
-    <link rel="stylesheet" href="../css/style.css">
+    <link rel="stylesheet" href="../css/cyberpunk-theme.css" id="theme-stylesheet">
 </head>
 <body>
     <nav class="navbar">
@@ -106,6 +106,9 @@ $stations = $conn->query("
                 <a href="manage_stations.php" class="active">Stations</a>
                 <a href="manage_sessions.php">Sessions</a>
                 <a href="../logout.php">Logout</a>
+                <button onclick="toggleTheme()" class="theme-toggle-btn" id="theme-btn" title="Switch Theme">
+                    <span id="theme-icon">🌙</span>
+                </button>
             </div>
         </div>
     </nav>

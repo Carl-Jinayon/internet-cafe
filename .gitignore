@@ -1,0 +1,56 @@
+# ===========================
+# Environment & Secrets
+# ===========================
+.env
+*.env.local
+*.env.production
+
+# ===========================
+# PHP
+# ===========================
+vendor/
+composer.lock
+
+# ===========================
+# Logs & Temp Files
+# ===========================
+*.log
+logs/
+tmp/
+temp/
+cache/
+
+# ===========================
+# OS Generated Files
+# ===========================
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+desktop.ini
+
+# ===========================
+# IDE / Editor Files
+# ===========================
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+*.swp
+*.swo
+*~
+
+# ===========================
+# XAMPP / Local Server
+# ===========================
+# Exclude any XAMPP-specific config that may have been generated locally
+
+# ===========================
+# Database Dumps (with real data)
+# ===========================
+# Only the schema (setup.sql) should be committed, not dumps with real user data
+*_dump.sql
+*_backup.sql

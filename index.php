@@ -16,9 +16,10 @@ $error = "";
 
 // Handle login form submission
 if ($_SERVER["REQUEST_METHOD"] == "POST") {
-    $username = sanitize_input($_POST["username"]);
-    $password = $_POST["password"];
+    $username = sanitize_input($_POST["username"]); // this clears the input of the username and stores it into a variable
+    $password = $_POST["password"]; // this stores a password to a variable named password
     
+    //checks if the username and password is not empty
     if (!empty($username) && !empty($password)) {
         // Prepare statement to prevent SQL injection
         $stmt = $conn->prepare("SELECT user_id, username, password, full_name, user_type, balance FROM users WHERE username = ?");
@@ -61,7 +62,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Login - Internet Cafe System</title>
-    <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/cyberpunk-theme.css" id="theme-stylesheet">
 </head>
 <body class="login-page">
     <div class="login-container">
